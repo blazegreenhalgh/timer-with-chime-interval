@@ -51,7 +51,7 @@ import Layout from '../layouts/Layout.astro';
           id="caption"
           class="mt-3 font-serif italic text-stone-500 text-sm min-h-[1.25rem]"
         >
-          five minutes, chime every minute
+          five minutes, chime every minute, heads-up 15 seconds before each chime
         </p>
       </div>
     </section>
@@ -67,6 +67,7 @@ import Layout from '../layouts/Layout.astro';
           <span class="flex items-baseline gap-2">
             <input
               id="total"
+              name="total"
               type="text"
               inputmode="decimal"
               pattern="[0-9.,]*"
@@ -86,6 +87,7 @@ import Layout from '../layouts/Layout.astro';
           <span class="flex items-baseline gap-2">
             <input
               id="chime"
+              name="chime"
               type="text"
               inputmode="decimal"
               pattern="[0-9.,]*"
@@ -96,6 +98,26 @@ import Layout from '../layouts/Layout.astro';
             <span class="text-sm text-stone-500 font-serif italic">min</span>
           </span>
         </label>
+        <label
+          class="flex items-baseline justify-between border-b border-stone-300/70 pb-3"
+        >
+          <span class="text-[11px] uppercase tracking-[0.24em] text-stone-500">
+            Before interval
+          </span>
+          <span class="flex items-baseline gap-2">
+            <input
+              id="heads-up"
+              name="heads-up"
+              type="text"
+              inputmode="decimal"
+              pattern="[0-9.,]*"
+              autocomplete="off"
+              value="15"
+              class="w-20 bg-transparent text-right text-2xl font-serif tabular-nums caret-stone-700 focus:outline-none"
+            />
+            <span class="text-sm text-stone-500 font-serif italic">sec</span>
+          </span>
+        </label>
       </div>
     </section>
 
@@ -103,12 +125,14 @@ import Layout from '../layouts/Layout.astro';
       <div class="max-w-md mx-auto flex gap-3">
         <button
           id="start"
+          type="button"
           class="flex-1 rounded-full bg-stone-900 text-[#f5efe6] py-4 text-sm tracking-[0.06em] hover:bg-stone-800 active:bg-stone-700 transition-colors"
         >
           Begin
         </button>
         <button
           id="reset"
+          type="button"
           class="rounded-full border border-stone-300 text-stone-700 px-6 py-4 text-sm tracking-[0.06em] hover:bg-stone-100 active:bg-stone-200 transition-colors"
         >
           Reset
@@ -155,6 +179,7 @@ import Layout from '../layouts/Layout.astro';
   const $ = (id) => document.getElementById(id);
   const totalInput = $('total');
   const chimeInput = $('chime');
+  const headsUpInput = $('heads-up');
   const display = $('display');
   const caption = $('caption');
   const indicator = $('indicator');
@@ -166,14 +191,22 @@ import Layout from '../layouts/Layout.astro';
   let elapsedMs = 0;
   let lastTick = 0;
   let nextChimeMs = 0;
+  let nextHeadsUpTargetMs = 0;
+  let lastHeadsUpTargetMs = null;
+  let finalHeadsUpPlayed = false;
+  let headsUpUsesDefault = true;
   let rafId = null;
 
   function parseNum(v) {
     const n = Number(String(v ?? '').replace(/\s/g, '').replace(',', '.'));
     return Number.isFinite(n) ? n : 0;
   }
-  const totalMs = () => Math.max(0.5, parseNum(totalInput.value)) * 60000;
-  const chimeMs = () => Math.max(0.1, parseNum(chimeInput.value)) * 60000;
+  const totalMinutes = () => Math.max(0.5, parseNum(totalInput.value));
+  const chimeMinutes = () => Math.max(0.1, parseNum(chimeInput.value));
+  const defaultHeadsUpSeconds = () => (chimeMinutes() * 60) / 4;
+  const totalMs = () => totalMinutes() * 60000;
+  const chimeMs = () => chimeMinutes() * 60000;
+  const headsUpMs = () => Math.max(0, parseNum(headsUpInput.value)) * 1000;
 
   const NUM_WORDS = [
     'zero', 'one', 'two', 'three', 'four', 'five', 'six',
@@ -188,9 +221,9 @@ import Layout from '../layouts/Layout.astro';
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   }
 
-  function describeDuration(mins) {
-    const safeMins = Number.isFinite(mins) ? mins : 0;
-    const totalSec = Math.max(1, Math.round(safeMins * 60));
+  function describeSeconds(seconds) {
+    const safeSeconds = Number.isFinite(seconds) ? seconds : 0;
+    const totalSec = Math.max(1, Math.round(safeSeconds));
     if (totalSec < 60) return `${totalSec} second${totalSec === 1 ? '' : 's'}`;
     const m = Math.floor(totalSec / 60);
     const s = totalSec % 60;
@@ -201,13 +234,33 @@ import Layout from '../layouts/Layout.astro';
     return `${m}m ${s}s`;
   }
 
+  function describeDuration(mins) {
+    const safeMins = Number.isFinite(mins) ? mins : 0;
+    return describeSeconds(safeMins * 60);
+  }
+
+  function formatInputSeconds(seconds) {
+    const rounded = Math.round(seconds * 100) / 100;
+    return String(rounded);
+  }
+
+  function setDefaultHeadsUp() {
+    headsUpInput.value = formatInputSeconds(defaultHeadsUpSeconds());
+    headsUpUsesDefault = true;
+  }
+
   function idleCaption() {
-    const m = Math.max(0.5, parseNum(totalInput.value));
-    const c = Math.max(0.1, parseNum(chimeInput.value));
+    const m = totalMinutes();
+    const c = chimeMinutes();
+    const h = Math.max(0, parseNum(headsUpInput.value));
     const mPart = describeDuration(m);
     const cPart =
       c === 1 ? 'chime every minute' : `chime every ${describeDuration(c)}`;
-    return `${mPart}, ${cPart}`;
+    const hPart =
+      h > 0
+        ? `heads-up ${describeSeconds(h)} before each chime`
+        : 'no heads-up chime';
+    return `${mPart}, ${cPart}, ${hPart}`;
   }
 
   function setCaption() {
@@ -243,20 +296,38 @@ import Layout from '../layouts/Layout.astro';
   }
 
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  const BELL_BASE_HZ = 392;
-  const BELL_LOW_HZ = 293.66;
-  const BELL_DURATION = 2.8;
-  const bellPartials = [
-    { mult: 1, level: 1.0 },
-    { mult: 1.5, level: 0.38 },
-    { mult: 2, level: 0.2 },
-    { mult: 3, level: 0.08 },
+  const PIANO_BASE_HZ = 349.23;
+  const PIANO_LOW_HZ = 261.63;
+  const PIANO_DURATION = 1.08;
+  const PIANO_TAIL_FADE = 0.18;
+  const HEADS_UP_DURATION = 0.72;
+  const pianoNotes = [
+    { ratio: 1, level: 0.74, delay: 0, decay: 4.2 },
+    { ratio: 1.25, level: 0.5, delay: 0.13, decay: 4.8 },
+    { ratio: 1.5, level: 0.36, delay: 0.26, decay: 5.5 },
+  ];
+  const pianoPartials = [
+    { mult: 1, level: 1, decay: 0 },
+    { mult: 2.01, level: 0.24, decay: 3.2 },
+    { mult: 3.02, level: 0.09, decay: 4.8 },
+    { mult: 4.03, level: 0.025, decay: 6.4 },
+  ];
+  const headsUpNotes = [
+    { ratio: 1.5, level: 0.54, delay: 0, decay: 7.5 },
+    { ratio: 2, level: 0.62, delay: 0.12, decay: 8.6 },
+  ];
+  const headsUpPartials = [
+    { mult: 1, level: 1, decay: 0 },
+    { mult: 2.02, level: 0.16, decay: 5.2 },
+    { mult: 3.03, level: 0.04, decay: 7.4 },
   ];
   let audioCtx = null;
   let audioPrimed = false;
   let mediaBellUrl = null;
+  let mediaHeadsUpUrl = null;
   let mediaBell = null;
   let mediaBellLow = null;
+  let mediaHeadsUp = null;
   let mediaUnlocking = false;
   let mediaUnlocked = false;
   let wakeLock = null;
@@ -277,7 +348,7 @@ import Layout from '../layouts/Layout.astro';
     if (mediaBellUrl) return mediaBellUrl;
 
     const sampleRate = 22050;
-    const duration = BELL_DURATION;
+    const duration = PIANO_DURATION;
     const frameCount = Math.ceil(sampleRate * duration);
     const bytesPerSample = 2;
     const dataSize = frameCount * bytesPerSample;
@@ -299,23 +370,90 @@ import Layout from '../layouts/Layout.astro';
     writeWavString(view, p, 'data'); p += 4;
     view.setUint32(p, dataSize, true); p += 4;
 
-    const base = BELL_BASE_HZ;
-    const partialTotal = bellPartials.reduce((total, part) => total + part.level, 0);
+    const noteTotal = pianoNotes.reduce((total, note) => total + note.level, 0);
+    const partialTotal = pianoPartials.reduce((total, part) => total + part.level, 0);
     for (let i = 0; i < frameCount; i++) {
       const t = i / sampleRate;
-      const attack = Math.min(1, t / 0.12);
-      const decay = Math.exp(-1.55 * t);
-      const wobble = 1 + 0.0008 * Math.sin(2 * Math.PI * 3.2 * t);
-      const sample = bellPartials.reduce((sum, part) => {
-        return sum + Math.sin(2 * Math.PI * base * part.mult * wobble * t) * part.level;
+      const sample = pianoNotes.reduce((noteSum, note) => {
+        const localT = t - note.delay;
+        if (localT < 0) return noteSum;
+        const attack = Math.min(1, localT / 0.014);
+        const envelope = attack * Math.exp(-note.decay * localT);
+        const freq = PIANO_BASE_HZ * note.ratio;
+        const noteSample = pianoPartials.reduce((partSum, part) => {
+          const partEnvelope = Math.exp(-part.decay * localT);
+          const tone = Math.sin(2 * Math.PI * freq * part.mult * localT);
+          return partSum + tone * part.level * partEnvelope;
+        }, 0);
+        return noteSum + (noteSample / partialTotal) * note.level * envelope;
       }, 0);
-      const shaped = Math.max(-1, Math.min(1, (sample / partialTotal) * attack * decay * 0.42));
+      const tailRemaining = duration - t;
+      const tailFade =
+        tailRemaining < PIANO_TAIL_FADE
+          ? Math.sin((tailRemaining / PIANO_TAIL_FADE) * Math.PI * 0.5)
+          : 1;
+      const shaped = Math.max(
+        -1,
+        Math.min(1, (sample / noteTotal) * tailFade * 0.48),
+      );
       view.setInt16(p, shaped < 0 ? shaped * 0x8000 : shaped * 0x7fff, true);
       p += 2;
     }
 
     mediaBellUrl = URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
     return mediaBellUrl;
+  }
+
+  function buildHeadsUpWavUrl() {
+    if (mediaHeadsUpUrl) return mediaHeadsUpUrl;
+
+    const sampleRate = 22050;
+    const duration = HEADS_UP_DURATION;
+    const frameCount = Math.ceil(sampleRate * duration);
+    const bytesPerSample = 2;
+    const dataSize = frameCount * bytesPerSample;
+    const buffer = new ArrayBuffer(44 + dataSize);
+    const view = new DataView(buffer);
+    let p = 0;
+
+    writeWavString(view, p, 'RIFF'); p += 4;
+    view.setUint32(p, 36 + dataSize, true); p += 4;
+    writeWavString(view, p, 'WAVE'); p += 4;
+    writeWavString(view, p, 'fmt '); p += 4;
+    view.setUint32(p, 16, true); p += 4;
+    view.setUint16(p, 1, true); p += 2;
+    view.setUint16(p, 1, true); p += 2;
+    view.setUint32(p, sampleRate, true); p += 4;
+    view.setUint32(p, sampleRate * bytesPerSample, true); p += 4;
+    view.setUint16(p, bytesPerSample, true); p += 2;
+    view.setUint16(p, 16, true); p += 2;
+    writeWavString(view, p, 'data'); p += 4;
+    view.setUint32(p, dataSize, true); p += 4;
+
+    const noteTotal = headsUpNotes.reduce((total, note) => total + note.level, 0);
+    const partialTotal = headsUpPartials.reduce((total, part) => total + part.level, 0);
+    for (let i = 0; i < frameCount; i++) {
+      const t = i / sampleRate;
+      const sample = headsUpNotes.reduce((noteSum, note) => {
+        const localT = t - note.delay;
+        if (localT < 0) return noteSum;
+        const attack = Math.min(1, localT / 0.009);
+        const envelope = attack * Math.exp(-note.decay * localT);
+        const freq = PIANO_BASE_HZ * note.ratio;
+        const noteSample = headsUpPartials.reduce((partSum, part) => {
+          const partEnvelope = Math.exp(-part.decay * localT);
+          const tone = Math.sin(2 * Math.PI * freq * part.mult * localT);
+          return partSum + tone * part.level * partEnvelope;
+        }, 0);
+        return noteSum + (noteSample / partialTotal) * note.level * envelope;
+      }, 0);
+      const shaped = Math.max(-1, Math.min(1, (sample / noteTotal) * 0.34));
+      view.setInt16(p, shaped < 0 ? shaped * 0x8000 : shaped * 0x7fff, true);
+      p += 2;
+    }
+
+    mediaHeadsUpUrl = URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+    return mediaHeadsUpUrl;
   }
 
   function createBellAudio() {
@@ -326,10 +464,19 @@ import Layout from '../layouts/Layout.astro';
     return audio;
   }
 
+  function createHeadsUpAudio() {
+    const audio = new Audio(buildHeadsUpWavUrl());
+    audio.preload = 'auto';
+    audio.playsInline = true;
+    audio.load();
+    return audio;
+  }
+
   function ensureMediaBell() {
     if (typeof Audio === 'undefined') return false;
     if (!mediaBell) mediaBell = createBellAudio();
     if (!mediaBellLow) mediaBellLow = createBellAudio();
+    if (!mediaHeadsUp) mediaHeadsUp = createHeadsUpAudio();
     return true;
   }
 
@@ -375,7 +522,7 @@ import Layout from '../layouts/Layout.astro';
     if (!ensureMediaBell() || mediaUnlocked || mediaUnlocking) return;
     mediaUnlocking = true;
     playAudioElement(mediaBell, {
-      gain: 0.35,
+      gain: 0.3,
       onAllowed: () => {
         mediaUnlocked = true;
         mediaUnlocking = false;
@@ -385,7 +532,7 @@ import Layout from '../layouts/Layout.astro';
       },
     });
     playAudioElement(mediaBellLow, {
-      rate: BELL_LOW_HZ / BELL_BASE_HZ,
+      rate: PIANO_LOW_HZ / PIANO_BASE_HZ,
       gain: 0.01,
       onAllowed: () => {
         setTimeout(() => stopAudioElement(mediaBellLow), 80);
@@ -463,36 +610,84 @@ import Layout from '../layouts/Layout.astro';
     }
 
     const now = ctx.currentTime;
-    const duration = BELL_DURATION;
-    const base = BELL_BASE_HZ * rate;
+    const duration = PIANO_DURATION;
+    const base = PIANO_BASE_HZ * rate;
     const master = ctx.createGain();
     const lp = ctx.createBiquadFilter();
 
-    master.gain.setValueAtTime(0.0001, now);
-    master.gain.exponentialRampToValueAtTime(
-      Math.max(0.0001, 0.36 * gain),
-      now + 0.12,
-    );
-    master.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    master.gain.setValueAtTime(0.54, now);
 
     lp.type = 'lowpass';
-    lp.frequency.value = 2600;
-    lp.Q.value = 0.35;
+    lp.frequency.value = 3200;
+    lp.Q.value = 0.18;
     master.connect(lp).connect(ctx.destination);
 
-    bellPartials.forEach((p) => {
-      const osc = ctx.createOscillator();
-      const g = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(base * p.mult, now);
-      g.gain.setValueAtTime(p.level, now);
-      osc.connect(g).connect(master);
-      osc.start(now);
-      osc.stop(now + duration);
+    pianoNotes.forEach((note) => {
+      pianoPartials.forEach((part) => {
+        const start = now + note.delay;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        const level = note.level * part.level * gain * 0.24;
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(base * note.ratio * part.mult, start);
+        g.gain.setValueAtTime(0.0001, start);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.0001, level), start + 0.014);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+        osc.connect(g).connect(master);
+        osc.start(start);
+        osc.stop(now + duration);
+      });
     });
     setTimeout(() => {
       master.disconnect();
       lp.disconnect();
+    }, Math.ceil(duration * 1000) + 100);
+  }
+
+  function playWebAudioHeadsUp({ gain = 1.0 } = {}) {
+    const ctx = getAudioCtx();
+    if (!ctx || ctx.state === 'closed') return;
+    if (ctx.state !== 'running') {
+      ctx.resume()
+        .then(() => {
+          if (ctx.state === 'running') playHeadsUpChime({ gain });
+        })
+        .catch(() => {});
+      return;
+    }
+
+    const now = ctx.currentTime;
+    const duration = HEADS_UP_DURATION;
+    const base = PIANO_BASE_HZ;
+    const master = ctx.createGain();
+    const hp = ctx.createBiquadFilter();
+
+    master.gain.setValueAtTime(0.38, now);
+
+    hp.type = 'highpass';
+    hp.frequency.value = 360;
+    hp.Q.value = 0.12;
+    master.connect(hp).connect(ctx.destination);
+
+    headsUpNotes.forEach((note) => {
+      headsUpPartials.forEach((part) => {
+        const start = now + note.delay;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        const level = note.level * part.level * gain * 0.2;
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(base * note.ratio * part.mult, start);
+        g.gain.setValueAtTime(0.0001, start);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.0001, level), start + 0.009);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+        osc.connect(g).connect(master);
+        osc.start(start);
+        osc.stop(now + duration);
+      });
+    });
+    setTimeout(() => {
+      master.disconnect();
+      hp.disconnect();
     }, Math.ceil(duration * 1000) + 100);
   }
 
@@ -516,6 +711,23 @@ import Layout from '../layouts/Layout.astro';
     playWebAudioBell({ rate, gain });
   }
 
+  function playHeadsUpChime({ gain = 1.0 } = {}) {
+    if (
+      ensureMediaBell() &&
+      playAudioElement(mediaHeadsUp, {
+        gain,
+        onAllowed: () => {
+          mediaUnlocked = true;
+        },
+        onBlocked: () => playWebAudioHeadsUp({ gain }),
+      })
+    ) {
+      return;
+    }
+
+    playWebAudioHeadsUp({ gain });
+  }
+
   function pulseDisplay() {
     display.classList.remove('chime-pulse');
     void display.offsetWidth;
@@ -523,20 +735,78 @@ import Layout from '../layouts/Layout.astro';
   }
 
   function chimeNow() {
-    playBell({ gain: 0.9 });
+    playHeadsUpChime({ gain: 0.7 });
     pulseDisplay();
   }
 
   function endChime() {
-    playBell({ rate: 1.0, gain: 0.9 });
-    setTimeout(() => playBell({ rate: BELL_LOW_HZ / BELL_BASE_HZ, gain: 0.75 }), 900);
+    playHeadsUpChime({ gain: 0.7 });
     pulseDisplay();
+  }
+
+  function nextIntervalChimeAfter(ms) {
+    const step = chimeMs();
+    let next = Math.ceil(ms / step) * step;
+    if (next <= ms) next += step;
+    return next;
+  }
+
+  function rescheduleChimes({ resetPlayed = false } = {}) {
+    nextChimeMs = nextIntervalChimeAfter(elapsedMs);
+    nextHeadsUpTargetMs = nextChimeMs;
+    if (resetPlayed) {
+      lastHeadsUpTargetMs = null;
+      finalHeadsUpPlayed = false;
+    } else if (elapsedMs < totalMs() - headsUpMs()) {
+      finalHeadsUpPlayed = false;
+    }
+  }
+
+  function headsUpNow(targetMs = null) {
+    if (targetMs !== null) lastHeadsUpTargetMs = targetMs;
+    playBell({ gain: 0.82 });
+  }
+
+  function playDueHeadsUpChimes() {
+    const lead = headsUpMs();
+    const step = chimeMs();
+    const total = totalMs();
+
+    while (nextHeadsUpTargetMs < total) {
+      const headsUpAt = nextHeadsUpTargetMs - lead;
+      if (lead <= 0 || headsUpAt <= 0 || elapsedMs >= nextHeadsUpTargetMs) {
+        nextHeadsUpTargetMs += step;
+        continue;
+      }
+      if (elapsedMs >= headsUpAt) {
+        if (lastHeadsUpTargetMs !== nextHeadsUpTargetMs) {
+          headsUpNow(nextHeadsUpTargetMs);
+        }
+        nextHeadsUpTargetMs += step;
+        continue;
+      }
+      break;
+    }
+
+    const finalHeadsUpAt = total - lead;
+    if (
+      !finalHeadsUpPlayed &&
+      lead > 0 &&
+      finalHeadsUpAt > 0 &&
+      elapsedMs < total &&
+      elapsedMs >= finalHeadsUpAt
+    ) {
+      finalHeadsUpPlayed = true;
+      headsUpNow(total);
+    }
   }
 
   function tick(ts) {
     if (!running) return;
     if (lastTick) elapsedMs += ts - lastTick;
     lastTick = ts;
+
+    playDueHeadsUpChimes();
 
     while (elapsedMs >= nextChimeMs && nextChimeMs < totalMs()) {
       chimeNow();
@@ -574,7 +844,7 @@ import Layout from '../layouts/Layout.astro';
       setCaption();
     } else {
       requestWakeLock();
-      if (elapsedMs === 0) nextChimeMs = chimeMs();
+      if (elapsedMs === 0) rescheduleChimes({ resetPlayed: true });
       running = true;
       lastTick = 0;
       setIndicator('running');
@@ -588,7 +858,7 @@ import Layout from '../layouts/Layout.astro';
     running = false;
     elapsedMs = 0;
     lastTick = 0;
-    nextChimeMs = chimeMs();
+    rescheduleChimes({ resetPlayed: true });
     cancelAnimationFrame(rafId);
     releaseWakeLock();
     setIndicator('idle');
@@ -596,15 +866,18 @@ import Layout from '../layouts/Layout.astro';
     render();
   });
 
-  totalInput.addEventListener('input', render);
+  totalInput.addEventListener('input', () => {
+    rescheduleChimes();
+    render();
+  });
   chimeInput.addEventListener('input', () => {
-    if (!running && elapsedMs === 0) {
-      nextChimeMs = chimeMs();
-    } else {
-      const step = chimeMs();
-      nextChimeMs = Math.ceil(elapsedMs / step) * step;
-      if (nextChimeMs <= elapsedMs) nextChimeMs += step;
-    }
+    if (headsUpUsesDefault) setDefaultHeadsUp();
+    rescheduleChimes();
+    render();
+  });
+  headsUpInput.addEventListener('input', () => {
+    headsUpUsesDefault = false;
+    rescheduleChimes();
     render();
   });
 
@@ -615,5 +888,7 @@ import Layout from '../layouts/Layout.astro';
     }
   });
 
+  setDefaultHeadsUp();
+  rescheduleChimes({ resetPlayed: true });
   render();
 </script>
