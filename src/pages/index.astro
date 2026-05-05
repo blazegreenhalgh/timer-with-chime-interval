@@ -1,0 +1,619 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Stretch">
+  <main
+    class="relative min-h-dvh overflow-hidden bg-[#f5efe6] text-stone-900 font-sans flex flex-col"
+  >
+    <div
+      aria-hidden="true"
+      class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,#fbf5ea_0%,#f5efe6_55%,#ebe2d1_100%)]"
+    >
+    </div>
+
+    <header class="relative px-6 pt-7 pb-4 flex items-center gap-2.5">
+      <span
+        id="indicator"
+        class="block size-1.5 rounded-full bg-stone-300 transition-colors duration-500"
+      ></span>
+      <p class="font-serif text-lg italic text-stone-700 tracking-tight">
+        stretch.
+      </p>
+    </header>
+
+    <section class="relative flex-1 flex items-center px-6">
+      <div class="w-full max-w-md mx-auto">
+        <p class="font-serif italic text-stone-500 text-base leading-relaxed mb-4">
+          Set a length. Choose how often it chimes.
+        </p>
+
+        <div
+          id="display"
+          class="font-serif text-[clamp(112px,30vw,184px)] leading-[0.86] tracking-[-0.02em] text-stone-900 tabular-nums"
+        >
+          05:00
+        </div>
+
+        <div
+          class="mt-4 h-px w-full bg-stone-300/60 overflow-hidden"
+          aria-hidden="true"
+        >
+          <div
+            id="progress"
+            class="h-full bg-stone-700/50 transition-[width] duration-700 ease-out"
+            style="width:0%"
+          >
+          </div>
+        </div>
+
+        <p
+          id="caption"
+          class="mt-3 font-serif italic text-stone-500 text-sm min-h-[1.25rem]"
+        >
+          five minutes, chime every minute
+        </p>
+      </div>
+    </section>
+
+    <section class="relative px-6 mt-8">
+      <div class="max-w-md mx-auto space-y-4">
+        <label
+          class="flex items-baseline justify-between border-b border-stone-300/70 pb-3"
+        >
+          <span class="text-[11px] uppercase tracking-[0.24em] text-stone-500">
+            Length
+          </span>
+          <span class="flex items-baseline gap-2">
+            <input
+              id="total"
+              type="text"
+              inputmode="decimal"
+              pattern="[0-9.,]*"
+              autocomplete="off"
+              value="5"
+              class="w-20 bg-transparent text-right text-2xl font-serif tabular-nums caret-stone-700 focus:outline-none"
+            />
+            <span class="text-sm text-stone-500 font-serif italic">min</span>
+          </span>
+        </label>
+        <label
+          class="flex items-baseline justify-between border-b border-stone-300/70 pb-3"
+        >
+          <span class="text-[11px] uppercase tracking-[0.24em] text-stone-500">
+            Chime every
+          </span>
+          <span class="flex items-baseline gap-2">
+            <input
+              id="chime"
+              type="text"
+              inputmode="decimal"
+              pattern="[0-9.,]*"
+              autocomplete="off"
+              value="1"
+              class="w-20 bg-transparent text-right text-2xl font-serif tabular-nums caret-stone-700 focus:outline-none"
+            />
+            <span class="text-sm text-stone-500 font-serif italic">min</span>
+          </span>
+        </label>
+      </div>
+    </section>
+
+    <footer class="relative px-6 pb-10 pt-7">
+      <div class="max-w-md mx-auto flex gap-3">
+        <button
+          id="start"
+          class="flex-1 rounded-full bg-stone-900 text-[#f5efe6] py-4 text-sm tracking-[0.06em] hover:bg-stone-800 active:bg-stone-700 transition-colors"
+        >
+          Begin
+        </button>
+        <button
+          id="reset"
+          class="rounded-full border border-stone-300 text-stone-700 px-6 py-4 text-sm tracking-[0.06em] hover:bg-stone-100 active:bg-stone-200 transition-colors"
+        >
+          Reset
+        </button>
+      </div>
+    </footer>
+  </main>
+</Layout>
+
+<style>
+  @keyframes chime-pulse {
+    0%,
+    100% {
+      transform: scale(1);
+      opacity: 1;
+    }
+    35% {
+      transform: scale(1.018);
+      opacity: 0.94;
+    }
+  }
+  .chime-pulse {
+    animation: chime-pulse 900ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform-origin: left center;
+  }
+
+  @keyframes breathe {
+    0%,
+    100% {
+      opacity: 0.55;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1.35);
+    }
+  }
+  .breathe {
+    animation: breathe 3.6s ease-in-out infinite;
+  }
+</style>
+
+<script is:inline>
+  const $ = (id) => document.getElementById(id);
+  const totalInput = $('total');
+  const chimeInput = $('chime');
+  const display = $('display');
+  const caption = $('caption');
+  const indicator = $('indicator');
+  const startBtn = $('start');
+  const resetBtn = $('reset');
+  const progress = $('progress');
+
+  let running = false;
+  let elapsedMs = 0;
+  let lastTick = 0;
+  let nextChimeMs = 0;
+  let rafId = null;
+
+  function parseNum(v) {
+    const n = Number(String(v ?? '').replace(/\s/g, '').replace(',', '.'));
+    return Number.isFinite(n) ? n : 0;
+  }
+  const totalMs = () => Math.max(0.5, parseNum(totalInput.value)) * 60000;
+  const chimeMs = () => Math.max(0.1, parseNum(chimeInput.value)) * 60000;
+
+  const NUM_WORDS = [
+    'zero', 'one', 'two', 'three', 'four', 'five', 'six',
+    'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve',
+  ];
+  const word = (n) => (n >= 0 && n <= 12 ? NUM_WORDS[n] : String(n));
+
+  function format(ms) {
+    const t = Math.max(0, Math.ceil(ms / 1000));
+    const m = Math.floor(t / 60);
+    const s = t % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  function describeDuration(mins) {
+    const safeMins = Number.isFinite(mins) ? mins : 0;
+    const totalSec = Math.max(1, Math.round(safeMins * 60));
+    if (totalSec < 60) return `${totalSec} second${totalSec === 1 ? '' : 's'}`;
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
+    if (s === 0) {
+      const w = m <= 12 ? word(m) : String(m);
+      return `${w} ${m === 1 ? 'minute' : 'minutes'}`;
+    }
+    return `${m}m ${s}s`;
+  }
+
+  function idleCaption() {
+    const m = Math.max(0.5, parseNum(totalInput.value));
+    const c = Math.max(0.1, parseNum(chimeInput.value));
+    const mPart = describeDuration(m);
+    const cPart =
+      c === 1 ? 'chime every minute' : `chime every ${describeDuration(c)}`;
+    return `${mPart}, ${cPart}`;
+  }
+
+  function setCaption() {
+    if (running) {
+      caption.textContent = 'in progress';
+    } else if (elapsedMs >= totalMs() && elapsedMs > 0) {
+      caption.textContent = 'done.';
+    } else if (elapsedMs > 0) {
+      caption.textContent = 'paused';
+    } else {
+      caption.textContent = idleCaption();
+    }
+  }
+
+  function setIndicator(state) {
+    indicator.classList.remove(
+      'bg-stone-300',
+      'bg-stone-900',
+      'breathe',
+      'opacity-100',
+    );
+    if (state === 'running') indicator.classList.add('bg-stone-900', 'breathe');
+    else indicator.classList.add('bg-stone-300');
+  }
+
+  function render() {
+    display.textContent = format(totalMs() - elapsedMs);
+    if (progress) {
+      const pct = Math.min(100, (elapsedMs / totalMs()) * 100);
+      progress.style.width = `${pct}%`;
+    }
+    setCaption();
+  }
+
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  const BELL_BASE_HZ = 392;
+  const BELL_LOW_HZ = 293.66;
+  const BELL_DURATION = 2.8;
+  const bellPartials = [
+    { mult: 1, level: 1.0 },
+    { mult: 1.5, level: 0.38 },
+    { mult: 2, level: 0.2 },
+    { mult: 3, level: 0.08 },
+  ];
+  let audioCtx = null;
+  let audioPrimed = false;
+  let mediaBellUrl = null;
+  let mediaBell = null;
+  let mediaBellLow = null;
+  let mediaUnlocking = false;
+  let mediaUnlocked = false;
+  let wakeLock = null;
+
+  function getAudioCtx() {
+    if (!AudioCtx) return null;
+    if (!audioCtx) audioCtx = new AudioCtx();
+    return audioCtx;
+  }
+
+  function writeWavString(view, offset, value) {
+    for (let i = 0; i < value.length; i++) {
+      view.setUint8(offset + i, value.charCodeAt(i));
+    }
+  }
+
+  function buildBellWavUrl() {
+    if (mediaBellUrl) return mediaBellUrl;
+
+    const sampleRate = 22050;
+    const duration = BELL_DURATION;
+    const frameCount = Math.ceil(sampleRate * duration);
+    const bytesPerSample = 2;
+    const dataSize = frameCount * bytesPerSample;
+    const buffer = new ArrayBuffer(44 + dataSize);
+    const view = new DataView(buffer);
+    let p = 0;
+
+    writeWavString(view, p, 'RIFF'); p += 4;
+    view.setUint32(p, 36 + dataSize, true); p += 4;
+    writeWavString(view, p, 'WAVE'); p += 4;
+    writeWavString(view, p, 'fmt '); p += 4;
+    view.setUint32(p, 16, true); p += 4;
+    view.setUint16(p, 1, true); p += 2;
+    view.setUint16(p, 1, true); p += 2;
+    view.setUint32(p, sampleRate, true); p += 4;
+    view.setUint32(p, sampleRate * bytesPerSample, true); p += 4;
+    view.setUint16(p, bytesPerSample, true); p += 2;
+    view.setUint16(p, 16, true); p += 2;
+    writeWavString(view, p, 'data'); p += 4;
+    view.setUint32(p, dataSize, true); p += 4;
+
+    const base = BELL_BASE_HZ;
+    const partialTotal = bellPartials.reduce((total, part) => total + part.level, 0);
+    for (let i = 0; i < frameCount; i++) {
+      const t = i / sampleRate;
+      const attack = Math.min(1, t / 0.12);
+      const decay = Math.exp(-1.55 * t);
+      const wobble = 1 + 0.0008 * Math.sin(2 * Math.PI * 3.2 * t);
+      const sample = bellPartials.reduce((sum, part) => {
+        return sum + Math.sin(2 * Math.PI * base * part.mult * wobble * t) * part.level;
+      }, 0);
+      const shaped = Math.max(-1, Math.min(1, (sample / partialTotal) * attack * decay * 0.42));
+      view.setInt16(p, shaped < 0 ? shaped * 0x8000 : shaped * 0x7fff, true);
+      p += 2;
+    }
+
+    mediaBellUrl = URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+    return mediaBellUrl;
+  }
+
+  function createBellAudio() {
+    const audio = new Audio(buildBellWavUrl());
+    audio.preload = 'auto';
+    audio.playsInline = true;
+    audio.load();
+    return audio;
+  }
+
+  function ensureMediaBell() {
+    if (typeof Audio === 'undefined') return false;
+    if (!mediaBell) mediaBell = createBellAudio();
+    if (!mediaBellLow) mediaBellLow = createBellAudio();
+    return true;
+  }
+
+  function resetAudioElement(audio) {
+    try {
+      audio.pause();
+    } catch (e) {}
+    try {
+      audio.currentTime = 0;
+    } catch (e) {}
+  }
+
+  function playAudioElement(
+    audio,
+    { rate = 1.0, gain = 1.0, onAllowed = null, onBlocked = null } = {},
+  ) {
+    if (!audio) return false;
+    resetAudioElement(audio);
+    try {
+      audio.playbackRate = rate;
+      audio.volume = Math.max(0, Math.min(1, gain));
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.then === 'function') {
+        playPromise.then(() => onAllowed?.()).catch(() => onBlocked?.());
+      } else {
+        onAllowed?.();
+      }
+      return true;
+    } catch (e) {
+      onBlocked?.();
+      return false;
+    }
+  }
+
+  function stopAudioElement(audio) {
+    resetAudioElement(audio);
+    try {
+      audio.volume = 1;
+    } catch (e) {}
+  }
+
+  function unlockMediaAudio() {
+    if (!ensureMediaBell() || mediaUnlocked || mediaUnlocking) return;
+    mediaUnlocking = true;
+    playAudioElement(mediaBell, {
+      gain: 0.35,
+      onAllowed: () => {
+        mediaUnlocked = true;
+        mediaUnlocking = false;
+      },
+      onBlocked: () => {
+        mediaUnlocking = false;
+      },
+    });
+    playAudioElement(mediaBellLow, {
+      rate: BELL_LOW_HZ / BELL_BASE_HZ,
+      gain: 0.01,
+      onAllowed: () => {
+        setTimeout(() => stopAudioElement(mediaBellLow), 80);
+      },
+    });
+  }
+
+  function primeAudio(ctx) {
+    if (audioPrimed) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.frequency.setValueAtTime(20, now);
+    g.gain.setValueAtTime(0.00001, now);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.03);
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+    };
+    audioPrimed = true;
+  }
+
+  function unlockAudio() {
+    unlockMediaAudio();
+
+    const ctx = getAudioCtx();
+    if (!ctx || ctx.state === 'closed') return;
+    if (ctx.state !== 'running') {
+      ctx.resume()
+        .then(() => {
+          try {
+            primeAudio(ctx);
+          } catch (e) {}
+        })
+        .catch(() => {});
+    } else {
+      try {
+        primeAudio(ctx);
+      } catch (e) {}
+    }
+  }
+
+  async function requestWakeLock() {
+    if (!('wakeLock' in navigator) || wakeLock) return;
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener(
+        'release',
+        () => {
+          wakeLock = null;
+        },
+        { once: true },
+      );
+    } catch (e) {}
+  }
+
+  function releaseWakeLock() {
+    const lock = wakeLock;
+    wakeLock = null;
+    lock?.release().catch(() => {});
+  }
+
+  function playWebAudioBell({ rate = 1.0, gain = 1.0 } = {}) {
+    const ctx = getAudioCtx();
+    if (!ctx || ctx.state === 'closed') return;
+    if (ctx.state !== 'running') {
+      ctx.resume()
+        .then(() => {
+          if (ctx.state === 'running') playBell({ rate, gain });
+        })
+        .catch(() => {});
+      return;
+    }
+
+    const now = ctx.currentTime;
+    const duration = BELL_DURATION;
+    const base = BELL_BASE_HZ * rate;
+    const master = ctx.createGain();
+    const lp = ctx.createBiquadFilter();
+
+    master.gain.setValueAtTime(0.0001, now);
+    master.gain.exponentialRampToValueAtTime(
+      Math.max(0.0001, 0.36 * gain),
+      now + 0.12,
+    );
+    master.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    lp.type = 'lowpass';
+    lp.frequency.value = 2600;
+    lp.Q.value = 0.35;
+    master.connect(lp).connect(ctx.destination);
+
+    bellPartials.forEach((p) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(base * p.mult, now);
+      g.gain.setValueAtTime(p.level, now);
+      osc.connect(g).connect(master);
+      osc.start(now);
+      osc.stop(now + duration);
+    });
+    setTimeout(() => {
+      master.disconnect();
+      lp.disconnect();
+    }, Math.ceil(duration * 1000) + 100);
+  }
+
+  function playBell({ rate = 1.0, gain = 1.0 } = {}) {
+    if (ensureMediaBell()) {
+      const player = rate === 1.0 ? mediaBell : mediaBellLow;
+      if (
+        playAudioElement(player, {
+          rate,
+          gain,
+          onAllowed: () => {
+            mediaUnlocked = true;
+          },
+          onBlocked: () => playWebAudioBell({ rate, gain }),
+        })
+      ) {
+        return;
+      }
+    }
+
+    playWebAudioBell({ rate, gain });
+  }
+
+  function pulseDisplay() {
+    display.classList.remove('chime-pulse');
+    void display.offsetWidth;
+    display.classList.add('chime-pulse');
+  }
+
+  function chimeNow() {
+    playBell({ gain: 0.9 });
+    pulseDisplay();
+  }
+
+  function endChime() {
+    playBell({ rate: 1.0, gain: 0.9 });
+    setTimeout(() => playBell({ rate: BELL_LOW_HZ / BELL_BASE_HZ, gain: 0.75 }), 900);
+    pulseDisplay();
+  }
+
+  function tick(ts) {
+    if (!running) return;
+    if (lastTick) elapsedMs += ts - lastTick;
+    lastTick = ts;
+
+    while (elapsedMs >= nextChimeMs && nextChimeMs < totalMs()) {
+      chimeNow();
+      nextChimeMs += chimeMs();
+    }
+
+    if (elapsedMs >= totalMs()) {
+      elapsedMs = totalMs();
+      running = false;
+      lastTick = 0;
+      render();
+      endChime();
+      releaseWakeLock();
+      setIndicator('idle');
+      startBtn.textContent = 'Begin';
+      return;
+    }
+
+    render();
+    rafId = requestAnimationFrame(tick);
+  }
+
+  startBtn.addEventListener('pointerdown', unlockAudio, { passive: true });
+  startBtn.addEventListener('touchend', unlockAudio, { passive: true });
+
+  startBtn.addEventListener('click', () => {
+    unlockAudio();
+    if (running) {
+      running = false;
+      lastTick = 0;
+      cancelAnimationFrame(rafId);
+      releaseWakeLock();
+      setIndicator('idle');
+      startBtn.textContent = 'Resume';
+      setCaption();
+    } else {
+      requestWakeLock();
+      if (elapsedMs === 0) nextChimeMs = chimeMs();
+      running = true;
+      lastTick = 0;
+      setIndicator('running');
+      startBtn.textContent = 'Pause';
+      setCaption();
+      rafId = requestAnimationFrame(tick);
+    }
+  });
+
+  resetBtn.addEventListener('click', () => {
+    running = false;
+    elapsedMs = 0;
+    lastTick = 0;
+    nextChimeMs = chimeMs();
+    cancelAnimationFrame(rafId);
+    releaseWakeLock();
+    setIndicator('idle');
+    startBtn.textContent = 'Begin';
+    render();
+  });
+
+  totalInput.addEventListener('input', render);
+  chimeInput.addEventListener('input', () => {
+    if (!running && elapsedMs === 0) {
+      nextChimeMs = chimeMs();
+    } else {
+      const step = chimeMs();
+      nextChimeMs = Math.ceil(elapsedMs / step) * step;
+      if (nextChimeMs <= elapsedMs) nextChimeMs += step;
+    }
+    render();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && running) {
+      unlockAudio();
+      requestWakeLock();
+    }
+  });
+
+  render();
+</script>
